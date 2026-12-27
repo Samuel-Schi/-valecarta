@@ -17,8 +17,8 @@ export const GAMES = {
 
 const LANG = '(?:EN|PT|ES|FR|DE|IT|JP|JA|KR|SP|PH)';
 const SWU = new Set(['SOR', 'SHD', 'TWI', 'JTL', 'LOF', 'SEC', 'IBH', 'LAW']);
-const D = '[0-9OQIL]'; // dígitos e as letras que o OCR costuma trocar por eles
-const digits = s => s.replace(/[OQ]/g, '0').replace(/[IL]/g, '1');
+const D = '[0-9OQILSB]'; // dígitos e as letras que o OCR costuma trocar por eles
+const digits = s => s.replace(/[OQ]/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8');
 
 export const plain = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -49,9 +49,13 @@ export function parseCodes(raw, game = 'auto') {
   };
   const each = (re, fn) => { for (const m of text.matchAll(re)) fn(m); };
 
-  // Bandai: PREFIXO00-000
-  each(new RegExp(`(?<![A-Z0-9])([0OQ]P|EB|PRB|ST|BT|EX|RB|LM|FB|FS|SB|GD)(${D}{1,2})-(${D}{2,3})(?![0-9])`, 'g'), m => {
-    const p = m[1].replace(/^[0Q]P$/, 'OP'), set = digits(m[2]), num = digits(m[3]);
+  // Bandai: PREFIXO00-000. O ícone de raridade colado no fim costuma virar mais um ou dois dígitos: BT5-1090.
+  each(new RegExp(`(?<![A-Z0-9])([0OQ]P|EB|PRB|ST|BT|EX|RB|LM|FB|FS|SB|GD|[G6S][D0OQ](?=[0OQ][1-9IL]-))(${D}{1,2})-(?:(${D}{3})(?!\\d{3})|(${D}{2})(?!\\d))`, 'g'), m => {
+    // "GD01" sai muito como "6001", porque o G e o D são quadrados.
+    const p = m[1].replace(/^[0Q]P$/, 'OP').replace(/^[G6S][D0OQ]$/, 'GD'), set = digits(m[2]);
+    let num = digits(m[3] ?? m[4]);
+    if (p !== 'ST' && num.length < 3) return; // faltou um dígito na leitura
+    if (p === 'ST' && set.length === 1) num = num.slice(0, 2); // Digimon: ST1-03
     const code = `${p}${set}-${num}`;
     if (['OP', 'EB', 'PRB'].includes(p)) add({ game: 'onepiece', code });
     else if (['BT', 'EX', 'RB', 'LM'].includes(p)) add({ game: 'digimon', code });
@@ -88,14 +92,14 @@ export function parseCodes(raw, game = 'auto') {
     }
     for (const s of sets) {
       if (SWU.has(s)) continue;
-      // Número do Magic: 0123 ou 123/281, às vezes com a letra da raridade colada
-      const n = text.match(/(?<![\d/])(?:[CURMTSL]\s*)?(\d{3,4})(?![\d/])/)?.[1] ?? fractions[0]?.number;
+      // Número do Magic (nunca o ano do ©): 0123 ou 123/281, às vezes com a letra da raridade colada
+      const n = text.match(/(?<![\d/])(?:[CURMTSL]\s*)?(?!(?:199|20[0-3])\d)(\d{3,4})(?![\d/])/)?.[1] ?? fractions[0]?.number;
       if (n) add({ game: 'magic', set: s, number: String(+n) });
     }
   }
 
   // Flesh and Blood: WTR001 / 1HP001
-  each(/(?<![A-Z0-9-])([A-Z0-9][A-Z]{2}|[A-Z]{2}\d)(\d{3})(?![\dA-Z/-])/g, m => add({ game: 'fab', code: m[1] + m[2] }));
+  each(/(?<![A-Z0-9-])([A-Z0-9][A-Z]{2}|[A-Z]{2}\d)([\dOQ]\d{2}|\d[OQ]\d)(?![\dA-Z/-])/g, m => add({ game: 'fab', code: m[1] + digits(m[2]) }));
 
   // Yu-Gi-Oh!: senha de 8 dígitos no canto inferior esquerdo
   each(/(?<!\d)(\d{8})(?!\d)/g, m => add({ game: 'yugioh', passcode: String(+m[1]) }));

@@ -17,10 +17,18 @@ const cases = [
   ['SOR • EN 010/252', { game: 'starwars', set: 'SOR', number: '010', total: '252' }],
   ['OGN • 001/298', { game: 'riftbound', set: 'OGN', number: '001', total: '298' }],
   ['WTR001 M', { game: 'fab', code: 'WTR001' }],
+  // Leituras reais do OCR com o ícone de raridade colado ou letras trocadas
+  ['. BT5-1090', { game: 'digimon', code: 'BT5-109' }],
+  ['0P05-00413 €)', { game: 'onepiece', code: 'OP05-004' }],
+  ['es OP0S-02903', { game: 'onepiece', code: 'OP05-029' }],
+  ['6001-021 CN ©', { game: 'gundam', code: 'GD01-021' }],
+  ['ST1-030', { game: 'digimon', code: 'ST1-03' }],
+  ['® MONO37 Narendra', { game: 'fab', code: 'MON037' }],
   ['R 0123\nDSK • EN  Artist', { game: 'magic', set: 'DSK', number: '123' }],
 ];
 for (const [t, want] of cases) test(`lê "${t.replace('\n', ' / ')}"`, () => assert.deepEqual(first(t), want));
 test('Magic no formato 123/281 quando o jogo está escolhido', () => assert.deepEqual(first('123/281 R\nDOM • EN', 'magic'), { game: 'magic', set: 'DOM', number: '123' }));
 test('ST01-001 serve para One Piece e Gundam', () => assert.deepEqual(parseCodes('ST01-001').map(c => c.game), ['onepiece', 'gundam']));
+test('código incompleto e ano do © não viram carta', () => { assert.deepEqual(parseCodes('GD01-04'), []); assert.deepEqual(parseCodes('LEG EN 2021'), []); });
 test('texto comum não vira código', () => assert.deepEqual(parseCodes('Flip a coin. If heads, draw 3 cards.'), []));
 test('nomes', () => { assert.ok(similarity('Charizard ex', 'Charizrd ex') > 0.9); assert.equal(guessName('STAGE\nCharizard ex HP 330 @'), 'Charizard ex'); });

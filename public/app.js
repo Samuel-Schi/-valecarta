@@ -1,4 +1,5 @@
-import { GAMES, parseCodes, guessName, similarity } from '/parse.js';
+import { GAMES, parseCodes, similarity } from '/parse.js';
+import { canvas, findInPhoto, makeVotes, readCard, sharpness } from '/scan.js';
 import { CURRENCIES, convert, format, cents } from '/money.js';
 
 const $ = id => document.getElementById(id);
@@ -309,68 +310,63 @@ async function post(url, data) {
 /* ---------- câmera e leitura ---------- */
 const video = $('video'), view = $('view');
 const status = t => { if ($('status').textContent !== t) $('status').textContent = t; };
-let stream = null, ocr = null, busy = false, locked = null, lastThumb = null, lastName = '', misses = 0, session = 0;
+let stream = null, ocr = null, busy = false, locked = null, lastThumb = null, lastName = '', lastPlace = null, misses = 0, turns = 0, session = 0;
+const votes = makeVotes();
 
 const loadOcr = () => (ocr ??= (async () => {
   const w = await Tesseract.createWorker('eng', 1, { workerPath: '/vendor/worker.min.js', corePath: '/vendor', langPath: '/vendor', workerBlobURL: false });
-  await w.setParameters({ tessedit_pageseg_mode: '6' });
   return w;
 })().catch(e => { ocr = null; throw e; }));
 
-const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
-
-/** Recorta do vídeo exatamente o que está dentro da moldura. */
+/** Recorta do vídeo a moldura com uma folga em volta, na resolução original da câmera. */
 function grabCard() {
-  const g = document.querySelector('.guide').getBoundingClientRect(), v = video.getBoundingClientRect();
-  const k = Math.max(v.width / video.videoWidth, v.height / video.videoHeight);
-  const ox = (video.videoWidth * k - v.width) / 2, oy = (video.videoHeight * k - v.height) / 2;
-  const c = canvas(1000, 1397);
-  c.getContext('2d').drawImage(video, (g.left - v.left + ox) / k, (g.top - v.top + oy) / k, g.width / k, g.height / k, 0, 0, c.width, c.height);
-  return c;
+  const g = document.querySelector('.guide').getBoundingClientRect(), v = video.getBoundingClientRect(), vw = video.videoWidth, vh = video.videoHeight;
+  const k = Math.max(v.width / vw, v.height / vh), w = g.width / k, h = g.height / k;
+  const x = (g.left - v.left + (vw * k - v.width) / 2) / k, y = (g.top - v.top + (vh * k - v.height) / 2) / k;
+  const x0 = Math.max(0, x - w * .13), y0 = Math.max(0, y - w * .13), x1 = Math.min(vw, x + w * 1.13), y1 = Math.min(vh, y + h + w * .13);
+  const src = canvas(x1 - x0, y1 - y0);
+  src.getContext('2d', { willReadFrequently: true }).drawImage(video, x0, y0, x1 - x0, y1 - y0, 0, 0, src.width, src.height);
+  return { src, guide: { x: x - x0, y: y - y0, w, h } };
 }
-/** Faixa da carta em cinza, contraste esticado e sempre texto escuro em fundo claro. */
-function strip(card, y0, y1, scale = 1.8) {
-  const h = (y1 - y0) * card.height, c = canvas(card.width * scale, h * scale), x = c.getContext('2d', { willReadFrequently: true });
-  x.imageSmoothingQuality = 'high';
-  x.drawImage(card, 0, y0 * card.height, card.width, h, 0, 0, c.width, c.height);
-  const img = x.getImageData(0, 0, c.width, c.height), d = img.data, hist = new Uint32Array(256);
-  for (let i = 0; i < d.length; i += 4) hist[d[i] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
-  const n = d.length / 4, at = q => { let s = 0, i = 0; while (i < 255 && (s += hist[i]) < n * q) i++; return i; };
-  const lo = at(.02), hi = Math.max(at(.98), lo + 1), invert = at(.5) < 105;
-  for (let i = 0; i < d.length; i += 4) { let v = Math.max(0, Math.min(255, (d[i] - lo) * 255 / (hi - lo))); if (invert) v = 255 - v; d[i] = d[i + 1] = d[i + 2] = v; }
-  x.putImageData(img, 0, 0);
-  return c;
+/** Pega três quadros seguidos e fica com o mais nítido. */
+async function grabSharp() {
+  let best = null;
+  for (let i = 0; i < 3; i++) {
+    if (i) await sleep(70);
+    if (!stream) return null;
+    const shot = grabCard(), s = sharpness(shot.src);
+    if (!best || s > best.s) best = { ...shot, s };
+  }
+  return best;
 }
-function thumb(card) {
+function thumb({ src, guide: g }) {
   const c = canvas(24, 34), x = c.getContext('2d', { willReadFrequently: true });
-  x.drawImage(card, 0, 0, 24, 34);
+  x.drawImage(src, g.x, g.y, g.w, g.h, 0, 0, 24, 34);
   const d = x.getImageData(0, 0, 24, 34).data;
   return Array.from({ length: 816 }, (_, i) => (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3);
 }
 const diff = (a, b) => (a && b ? a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length : 255);
 
-async function readCard(card) {
-  const w = await loadOcr();
-  const read = async (a, b) => (await w.recognize(strip(card, a, b))).data.text;
-  let text = await read(.86, 1);
-  // Yu-Gi-Oh! traz o código logo abaixo da arte.
-  if (!parseCodes(text, state.game).length && ['auto', 'yugioh'].includes(state.game)) text += '\n' + await read(.68, .78);
-  const name = guessName(await read(.02, .13));
-  return { text, name };
+async function readText(image, sparse) {
+  const w = await loadOcr(), mode = sparse ? '11' : '6';
+  if (w.mode !== mode) { await w.setParameters({ tessedit_pageseg_mode: mode }); w.mode = mode; }
+  return (await w.recognize(image)).data.text;
 }
 
-/** Uma tentativa de leitura. `force` = a pessoa pediu (botão ou foto). */
-async function attempt(card, force) {
-  const { text, name } = await readCard(card);
-  const codes = parseCodes(text, state.game);
+/** Uma tentativa de leitura. `force` = a pessoa pediu (botão ou foto). `sure` diz se dá para confiar. */
+async function attempt({ src, guide, quad }, force, turn = 0) {
+  const { text, codes, name, place } = await readCard(readText, src, guide, state.game, turn, lastPlace, quad);
+  if (place) lastPlace = place;
   const steady = name.length >= 4 && similarity(name, lastName) > .8;
   lastName = name;
+  votes.add(codes);
   let out = null;
   if (codes.length || ((force || steady) && name)) out = await post('/api/lookup', { text, name, game: state.game });
   if (out?.warming) return out;
   if (!out?.cards.length && out?.sourceDown) throw new Error('A fonte de preços não respondeu. Tente de novo em instantes.');
-  return out;
+  return out && { ...out, sure: !out.exact || votes.sure(codes, name, out.cards) };
 }
+const forget = () => { misses = turns = 0; lastName = ''; votes.clear(); };
 
 const warmingText = w => (w.total ? `Baixando os preços de ${GAMES[w.game]}: ${w.done} de ${w.total} coleções` : `Baixando os preços de ${GAMES[w.game]}…`);
 
@@ -378,20 +374,26 @@ async function scan(force = false) {
   if (busy || !stream || !video.videoWidth) return;
   busy = true;
   try {
-    const card = grabCard(), t = thumb(card);
+    const shot = await grabSharp();
+    if (!shot) return;
+    const t = thumb(shot);
     if (locked && !force) { // já mostrou o preço: espera trocar a carta
       if (diff(t, locked) < 26) return;
-      locked = null; misses = 0; lastName = ''; view.dataset.state = 'live';
+      locked = null; forget(); view.dataset.state = 'live';
     }
     const moving = diff(t, lastThumb) > 9;
+    if (diff(t, lastThumb) > 26) forget(); // outra carta: os votos da anterior não valem
     lastThumb = t;
-    if (moving && !force) { status('Encaixe a carta na moldura'); misses = 0; return; }
+    if (moving && !force) { status('Encaixe a carta na moldura'); return; }
     if (Math.max(...t) - Math.min(...t) < 40) { status('Encaixe a carta na moldura'); return; }
     status(ocr ? 'Lendo a carta…' : 'Preparando a leitura…');
-    const mine = session, out = await attempt(card, force);
+    const mine = session, out = await attempt(shot, force, turns++);
     if (mine !== session) return;
-    if (out?.cards.length) {
-      locked = t; misses = 0; view.dataset.state = 'found'; camFound(out.cards); status('Pronto. Mostre a próxima carta.');
+    if (out?.cards.length && !out.sure && !force) status('Confirmando a leitura…');
+    else if (out?.cards.length) {
+      misses = 0; view.dataset.state = 'found'; camFound(out.cards);
+      locked = thumb(grabCard()); // o preço na tela encolhe a moldura: compara daqui para a frente com ela assim
+      status('Pronto. Mostre a próxima carta.');
     } else if (out?.warming) status(warmingText(out.warming));
     else { misses++; status(misses < 3 ? 'Lendo a carta…' : 'Aproxime e evite reflexo no rodapé'); }
   } catch (e) { status(e.message || 'Não consegui ler. Tente de novo.'); await sleep(2500); }
@@ -408,7 +410,7 @@ function camFound(cards) {
 }
 function cameraOff() {
   stream?.getTracks().forEach(t => t.stop());
-  stream = null; session++; locked = null; lastThumb = null; video.srcObject = null;
+  stream = null; session++; locked = null; lastThumb = null; forget(); video.srcObject = null;
   view.dataset.state = 'idle'; status(''); $('torch').hidden = true;
 }
 function camError(title, text) {
@@ -424,7 +426,7 @@ async function openCamera() {
   status('Abrindo a câmera…');
   let mine;
   try {
-    mine = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    mine = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } });
   } catch (e) {
     return e.name === 'NotAllowedError' ? camError('A câmera está bloqueada', 'Libere a câmera nas permissões do navegador e abra de novo, ou envie uma foto.')
       : camError('Não encontrei uma câmera livre', 'Feche outros programas que usam a câmera ou envie uma foto da carta.');
@@ -451,11 +453,18 @@ async function readPhoto(file) {
   loading('Lendo a foto…');
   const fail = (title, text) => { if (run === searchRun) message(title, text, photoButton('Enviar outra foto'), button('quiet', 'Buscar pelo nome', () => $('q').focus(), 'search')); };
   try {
-    const bmp = await createImageBitmap(file);
-    // Foto em pé perto da proporção de uma carta: usa inteira. Outras: recorta o centro.
-    const r = 63 / 88, w = Math.min(bmp.width, bmp.height * r), h = w / r, card = canvas(1000, 1397);
-    card.getContext('2d').drawImage(bmp, (bmp.width - w) / 2, (bmp.height - h) / 2, w, h, 0, 0, 1000, 1397);
-    const out = await attempt(card, true);
+    const bmp = await createImageBitmap(file), k = Math.min(1, 3000 / Math.max(bmp.width, bmp.height)), src = canvas(bmp.width * k, bmp.height * k);
+    src.getContext('2d', { willReadFrequently: true }).drawImage(bmp, 0, 0, src.width, src.height);
+    const shot = { src, ...findInPhoto(src) };
+    forget();
+    // Só há uma imagem: tenta tratamentos diferentes até ter uma leitura confiável.
+    let out = null;
+    for (let turn = 0; turn < 3 && run === searchRun; turn++) {
+      const got = await attempt(shot, true, turn);
+      if (got?.warming || (got?.cards.length && (!out || got.sure))) out = got;
+      if (got?.warming || (got?.exact && got.sure)) break;
+    }
+    forget();
     if (run !== searchRun) return;
     if (out?.cards.length) showCards(out.cards, { photo: true, game: state.game, how: 'replace' });
     else if (out?.warming) fail(warmingText(out.warming), 'Na primeira vez isso demora um pouco. Envie a foto de novo em um minuto.');

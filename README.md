@@ -41,5 +41,7 @@ A leitura da foto é feita no próprio aparelho, de graça. O site não usa chav
 ## Como funciona
 A busca leva a uma lista de cartas com foto e preço, com filtro por coleção e ordem por preço. Clicar em um jogo mostra todas as cartas dele, 30 por página. Todo valor aparece com duas casas decimais, e os calculados pelo câmbio trazem a marca "Convertido de" com o preço original.
 
+A câmera acha as bordas da carta e corrige a inclinação, lê o código no lugar em que cada jogo o imprime e só mostra o preço quando o nome confere ou o mesmo código sai em duas leituras. Essa parte fica em `public/scan.js`.
+
 ## Bibliotecas
 Motion 15.0.3 (animações), vanilla-tilt 1.8.1 (carta em 3D) e Tesseract (leitura do texto). Ficam em `public/vendor`, com as licenças.
