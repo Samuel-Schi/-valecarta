@@ -1,0 +1,8 @@
+{
+  "name": "valecarta",
+  "version": "1.0.0",
+  "description": "Consulte o preço de cartas de TCG por foto ou nome.",
+  "type": "module",
+  "engines": { "node": ">=20.11" },
+  "scripts": { "start": "node server.js", "test": "node --test test/unit.test.js" }
+}

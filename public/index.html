@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Valecarta: consulte o preço da sua carta por foto ou nome</title>
+<meta name="description" content="Tire uma foto ou digite o nome de uma carta de Pokémon, Magic, Yu-Gi-Oh!, One Piece e outros jogos e veja quanto ela vale.">
+<meta name="theme-color" content="#1b3fd8">
+<link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="preload" href="/fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<svg hidden><symbol id="i-camera" viewBox="0 0 24 24"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z" /> <circle cx="12" cy="13" r="3" /></symbol><symbol id="i-flashlight" viewBox="0 0 24 24"><path d="M12 13v1" /> <path d="M17 2a1 1 0 0 1 1 1v4a3 3 0 0 1-.6 1.8l-.6.8A4 4 0 0 0 16 12v8a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-8a4 4 0 0 0-.8-2.4l-.6-.8A3 3 0 0 1 6 7V3a1 1 0 0 1 1-1z" /> <path d="M6 6h12" /></symbol><symbol id="i-image-up" viewBox="0 0 24 24"><path d="M10.3 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10l-3.1-3.1a2 2 0 0 0-2.814.014L6 21" /> <path d="m14 19.5 3-3 3 3" /> <path d="M17 22v-5.5" /> <circle cx="9" cy="9" r="2" /></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></symbol><symbol id="i-trash-2" viewBox="0 0 24 24"><path d="M10 11v6" /> <path d="M14 11v6" /> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /> <path d="M3 6h18" /> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol><symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6" /> <path d="M10 14 21 3" /> <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></symbol><symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /> <path d="M3 3v5h5" /></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="i-convert" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></symbol><symbol id="i-bookmark" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol></svg>
+<header class="top">
+  <h1><a href="/" id="home">Valecarta</a></h1>
+  <div class="tools">
+    <select id="currency" aria-label="Moeda dos preços"></select>
+    <button id="mylist" class="listbtn" type="button"><svg aria-hidden="true"><use href="#i-bookmark"/></svg><span class="lbl">Minha lista</span><b id="count"></b></button>
+  </div>
+  <div class="intro">
+    <h2>Quanto vale a sua carta?</h2>
+    <p>Busque pelo nome, pelo código impresso ou por uma foto.</p>
+  </div>
+  <form id="search" role="search">
+    <label class="sr" for="q">Nome ou código da carta</label>
+    <div class="field">
+      <svg aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" maxlength="80" placeholder="Nome ou código da carta">
+      <button type="button" class="icon cam" data-cam aria-label="Consultar com a câmera"><svg aria-hidden="true"><use href="#i-camera"/></svg></button>
+      <button class="primary">Buscar</button>
+    </div>
+  </form>
+  <div class="byphoto">
+    <button type="button" class="ghost" data-cam><svg aria-hidden="true"><use href="#i-camera"/></svg>Abrir câmera</button>
+    <label class="ghost"><svg aria-hidden="true"><use href="#i-image-up"/></svg>Enviar foto<input type="file" class="file" accept="image/*"></label>
+    <span class="drop">ou arraste uma imagem para cá</span>
+  </div>
+  <div class="games" id="games" role="radiogroup" aria-label="Jogo"></div>
+</header>
+<p id="say" class="sr" role="status"></p>
+<main>
+  <section id="v-home">
+    <div id="recent" hidden><h2>Buscas recentes</h2><div class="chips" id="recents"></div></div>
+    <div id="samples"><h2>Veja alguns preços</h2><ul class="grid" id="samplegrid"></ul></div>
+  </section>
+  <section id="v-results" hidden>
+    <div class="bar" id="bar">
+      <div><h2 id="title" tabindex="-1"></h2><p id="fx"></p><button type="button" class="link" id="all" hidden></button></div>
+      <div class="filters" id="filters">
+        <label>Coleção<select id="set"></select></label>
+        <label>Ordem<select id="sort"><option value="">Mais parecidas</option><option value="desc">Maior preço</option><option value="asc">Menor preço</option></select></label>
+      </div>
+    </div>
+    <div class="split" id="split">
+      <ul class="grid" id="grid"></ul>
+      <aside id="detail" aria-label="Detalhes da carta"></aside>
+    </div>
+    <nav id="pager" aria-label="Páginas" hidden></nav>
+    <div id="message"></div>
+  </section>
+  <section id="v-list" hidden>
+    <div class="bar"><div><h2 tabindex="-1" id="listtitle">Minha lista</h2><p id="sumnote"></p></div><p class="sum" id="sum"></p></div>
+    <ul id="list"></ul>
+    <div id="listfoot"></div>
+  </section>
+</main>
+<footer>
+  <p>Os preços são referências do mercado dos Estados Unidos e da Europa. Quando aparece “convertido”, o valor foi calculado pelo câmbio e não é um preço praticado na sua moeda. No Brasil o valor pode ser outro.</p>
+  <p>Site independente, sem ligação com as editoras dos jogos. <a href="https://www.exchangerate-api.com" rel="noopener">Câmbio: Exchange Rate API</a>.</p>
+</footer>
+<dialog id="cam" aria-labelledby="camtitle">
+  <div class="camtop"><h2 id="camtitle">Mostre a carta</h2><button id="close" class="icon" type="button" aria-label="Fechar câmera"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="view" id="view" data-state="idle">
+    <video id="video" playsinline muted></video>
+    <div class="guide" aria-hidden="true"></div>
+    <p class="status" id="status" role="status"></p>
+    <div class="cammsg" id="cammsg" hidden></div>
+    <button id="torch" class="icon" type="button" aria-pressed="false" aria-label="Lanterna" hidden><svg aria-hidden="true"><use href="#i-flashlight"/></svg></button>
+  </div>
+  <div id="found" hidden></div>
+  <div class="camactions">
+    <button id="shoot" class="primary" type="button">Ler agora</button>
+    <label class="ghost"><svg aria-hidden="true"><use href="#i-image-up"/></svg>Enviar foto<input type="file" class="file" accept="image/*"></label>
+  </div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script src="/vendor/motion.js" defer></script>
+<script src="/vendor/vanilla-tilt.min.js" defer></script>
+<script src="/vendor/tesseract.min.js" defer></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
