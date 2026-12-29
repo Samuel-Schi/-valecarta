@@ -1,1 +1,1 @@
-{"name":"Valecarta","short_name":"Valecarta","lang":"pt-BR","start_url":"/","display":"standalone","background_color":"#0c1816","theme_color":"#0c1816","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml"}]}
+{"name":"Valecarta","short_name":"Valecarta","lang":"pt-BR","start_url":"/","display":"standalone","background_color":"#0c1816","theme_color":"#0c1816","icons":[{"src":"/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"/icon-512.png","sizes":"512x512","type":"image/png"},{"src":"/icon.svg?v=2","sizes":"any","type":"image/svg+xml"}]}

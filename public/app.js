@@ -121,8 +121,7 @@ function paint() {
   document.body.dataset.view = route.view;
   document.body.toggleAttribute('data-detail', route.view === 'results' && !!route.sel);
   for (const v of ['home', 'results', 'list']) $('v-' + v).hidden = v !== route.view;
-  $('mylist').toggleAttribute('aria-current', false);
-  if (route.view === 'list') $('mylist').setAttribute('aria-current', 'page');
+  for (const [id, view] of [['navhome', 'home'], ['mylist', 'list']]) if (route.view === view) $(id).setAttribute('aria-current', 'page'); else $(id).removeAttribute('aria-current');
   document.title = route.view === 'list' ? 'Minha lista · Valecarta' : route.browse ? `Cartas de ${GAMES[route.game]} · Valecarta` : route.view === 'results' && route.q ? `${route.q} · Valecarta` : 'Valecarta: consulte o preço da sua carta por foto ou nome';
   if (route.view === 'home') paintHome();
   if (route.view === 'results') paintResults();
@@ -703,7 +702,8 @@ $('games').onkeydown = e => {
 pick(state.game);
 
 const plainClick = e => !(e.ctrlKey || e.metaKey || e.shiftKey || e.button);
-$('home').onclick = e => { if (plainClick(e)) { e.preventDefault(); searchRun++; $('q').value = ''; pick('auto'); go({ view: 'home' }); scrollTo(0, 0); } };
+$('home').onclick = $('navhome').onclick = e => { if (plainClick(e)) { e.preventDefault(); searchRun++; $('q').value = ''; pick('auto'); go({ view: 'home' }); scrollTo(0, 0); } };
+$('navsearch').onclick = () => { scrollTo(0, 0); $('q').focus(); $('q').select(); };
 $('mylist').onclick = () => { if (route.view === 'list') return; searchRun++; go({ view: 'list' }); scrollTo(0, 0); $('listtitle').focus({ preventScroll: true }); };
 $('search').onsubmit = e => { e.preventDefault(); const q = $('q').value.trim(); if (!q) return $('q').focus(); $('q').blur(); search(q); };
 for (const b of document.querySelectorAll('[data-cam]')) b.onclick = openCamera;
