@@ -142,7 +142,7 @@ function paintHome() {
 async function loadSamples() {
   const ask = [{ text: '199/165', name: 'Charizard ex', game: 'pokemon' }, { text: '', name: 'Lightning Bolt', game: 'magic', loose: true }, { text: '', name: 'Blue-Eyes White Dragon', game: 'yugioh', loose: true }, { text: 'OP01-001', name: '', game: 'onepiece' }, { text: '', name: 'Elsa', game: 'lorcana', loose: true }];
   $('samplegrid').replaceChildren(...bones(ask.length));
-  const got = await Promise.all(ask.map(a => post('/api/lookup', a).catch(() => null)));
+  const got = await Promise.all(ask.map(a => post('lookup', a).catch(() => null)));
   state.samples = got.flatMap(o => { const card = o?.cards.find(c => c.image && c.prices.length); return card ? [{ card, cards: o.cards }] : []; });
   $('samples').hidden = !state.samples.length;
   $('hand').replaceChildren(...state.samples.slice(0, 5).map(s => picture(s.card.image, false, s.card.imageAlt)));
@@ -259,7 +259,7 @@ const sheets = new Map();
 function about(c) {
   const box = el('section', { className: 'about' }, el('h3', { textContent: 'Sobre a carta' }), el('p', { className: 'bone line' }), el('p', { className: 'bone line' }));
   const key = keyOf(c);
-  if (!sheets.has(key)) sheets.set(key, post('/api/info', { game: c.game, id: c.id, number: c.number, set: c.set }).then(o => o.info).catch(() => { sheets.delete(key); return null; }));
+  if (!sheets.has(key)) sheets.set(key, post('info', { game: c.game, id: c.id, number: c.number, set: c.set }).then(o => o.info).catch(() => { sheets.delete(key); return null; }));
   sheets.get(key).then(i => {
     if (!i) return box.remove();
     box.replaceChildren(el('h3', { textContent: 'Sobre a carta' }),
@@ -314,15 +314,18 @@ function paintList() {
     : el('div', { className: 'note' }, el('p', { textContent: 'Sua lista está vazia. Abra uma carta e toque em “Guardar na lista” para somar o valor dela aqui.' }), el('div', { className: 'acts' }, button('primary', 'Buscar uma carta', () => { go({ view: 'home' }); $('q').focus(); }))));
 }
 
-/* ---------- servidor ---------- */
-async function post(url, data) {
-  let res;
-  try { res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }); }
-  catch { throw new Error('Sem conexão. Verifique a internet e tente de novo.'); }
-  const out = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(out.error ?? 'Não consegui consultar agora. Tente de novo.');
-  return out;
+/* ---------- consultas (rodam em data/api.js, em segundo plano) ---------- */
+const waiting = new Map();
+let back = null, turn = 0;
+function post(name, data) {
+  if (!back) {
+    back = new Worker('/data/api.js', { type: 'module' });
+    back.onmessage = ({ data: { id, out, failed } }) => { const w = waiting.get(id); waiting.delete(id); failed ? w?.no(trouble()) : w?.ok(out); };
+    back.onerror = () => { for (const w of waiting.values()) w.no(trouble()); waiting.clear(); back.terminate(); back = null; };
+  }
+  return new Promise((ok, no) => { waiting.set(++turn, { ok, no }); back.postMessage({ id: turn, name, data }); });
 }
+const trouble = () => new Error(navigator.onLine ? 'Não consegui consultar agora. Tente de novo.' : 'Sem conexão. Verifique a internet e tente de novo.');
 
 /* ---------- câmera e leitura ---------- */
 const video = $('video'), view = $('view');
@@ -440,7 +443,7 @@ async function byArt(shot, out, name) {
   let pool = out.cards;
   if (light) {
     const key = `${game}:${out.cards[0].name}`;
-    if (!allOf.has(key)) allOf.set(key, post('/api/versions', { game, name: out.cards[0].name }).then(r => r.cards).catch(() => { allOf.delete(key); return []; }));
+    if (!allOf.has(key)) allOf.set(key, post('versions', { game, name: out.cards[0].name }).then(r => r.cards).catch(() => { allOf.delete(key); return []; }));
     // A lista leve traz todas as versões; o nome lido pode ter achado alguma a mais.
     const more = await allOf.get(key), have = new Set(more.map(c => c.id));
     pool = [...more, ...out.cards.filter(c => !have.has(c.id))];
@@ -451,7 +454,7 @@ async function byArt(shot, out, name) {
   if (!rank.length || rank[0].score < ART) return out;
   let close = rank.filter(r => r.score > rank[0].score - NEAR).slice(0, 8);
   if (light) {
-    const full = [...out.cards, ...((await post('/api/versions', { game, ids: close.map(r => r.card.id) }).catch(() => null))?.cards ?? [])];
+    const full = [...out.cards, ...((await post('versions', { game, ids: close.map(r => r.card.id) }).catch(() => null))?.cards ?? [])];
     close = close.flatMap(r => { const card = full.find(c => c.id === r.card.id); return card ? [{ ...r, card }] : []; });
     if (!close.length) return out;
   }
@@ -468,7 +471,7 @@ async function attempt(shot, force, turn = 0) {
   const { src, guide, quad } = shot, certain = o => !!o?.exact && o.sure;
   let onName, done = false;
   const look = async (text, name, judge) => {
-    const out = await post('/api/lookup', { text, name, game: state.game });
+    const out = await post('lookup', { text, name, game: state.game });
     if (!out.warming && !out.cards.length && out.sourceDown) throw new Error('A fonte de preços não respondeu. Tente de novo em instantes.');
     return out.warming ? out : byArt(shot, { ...out, sure: judge(out) }, name);
   };
@@ -628,7 +631,7 @@ async function browse(game, page = 1, how = 'push') {
   loading(`Cartas de ${GAMES[game]}`);
   $('title').focus({ preventScroll: true });
   try {
-    const out = await post('/api/browse', { game, page });
+    const out = await post('browse', { game, page });
     if (run !== searchRun) return;
     if (out.cards.length) return showCards(out.cards, { ...base, how: 'replace' }, false, { total: out.total });
     message('Esta página não tem cartas', 'Volte para o começo da lista.', button('quiet', 'Ir para a primeira página', () => browse(game, 1, 'replace')));
@@ -644,7 +647,7 @@ async function search(q, game = state.game, how = 'push') {
   const retry = () => button('quiet', 'Tentar de novo', () => search(q, game, 'replace'), 'rotate-ccw');
   try {
     for (let i = 0; i < 80; i++) {
-      const out = await post('/api/lookup', { text: q, name: parseCodes(q, game).length ? '' : q, game, loose: true });
+      const out = await post('lookup', { text: q, name: parseCodes(q, game).length ? '' : q, game, loose: true });
       if (run !== searchRun) return;
       if (out.cards.length) {
         state.recent = [{ q, game }, ...state.recent.filter(r => r.q.toLowerCase() !== q.toLowerCase())].slice(0, 6);
@@ -729,6 +732,6 @@ else if (Object.hasOwn(GAMES, start.get('jogo') ?? '')) browse(start.get('jogo')
 else go({ view: start.has('lista') ? 'list' : 'home' }, 'replace');
 loadSamples();
 (async function loadRates(tries = 4) {
-  const c = await fetch('/api/config').then(r => r.json()).catch(() => null);
+  const c = await post('config').catch(() => null);
   if (c?.rates) { state.rates = c.rates; state.ratesAt = c.ratesAt; paint(); } else if (tries) { await sleep(6000); loadRates(tries - 1); }
 })();

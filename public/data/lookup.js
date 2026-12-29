@@ -1,4 +1,4 @@
-import { parseCodes, similarity } from '../public/parse.js';
+import { parseCodes, similarity } from '../parse.js';
 import { PROVIDERS } from './providers.js';
 
 const nameOnly = s => s.replace(/\s*\(.*$/, '');

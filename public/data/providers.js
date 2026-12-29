@@ -1,7 +1,7 @@
 // Cada jogo devolve cartas no mesmo formato:
 // { game, id, name, set, number, rarity, image, url, source, prices: [{ label, amount, currency }] }
-import { cached, getCached, DAY } from './http.js';
-import { plain, similarity } from '../public/parse.js';
+import { cached, getCached, getJson, DAY } from './http.js';
+import { plain, similarity } from '../parse.js';
 
 const enc = encodeURIComponent;
 const num = v => (Number(v) > 0 ? Number(v) : null);
@@ -159,7 +159,7 @@ const squash = s => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 export const groupsOf = async game => newestFirst((await getCached(`${CSV}/${CATEGORY[game]}/groups`))?.results ?? [], g => g.publishedOn);
 const groupCards = (game, g) => cached(`grupo2:${g.groupId}`, DAY, async () => {
   const base = `${CSV}/${CATEGORY[game]}/${g.groupId}`;
-  const [products, prices] = await Promise.all([getCached(`${base}/products`), getCached(`${base}/prices`)]);
+  const [products, prices] = await Promise.all([getJson(`${base}/products`), getJson(`${base}/prices`)]); // o bruto é grande; guarda só o resultado
   const byId = new Map();
   for (const p of prices?.results ?? []) byId.set(p.productId, [...(byId.get(p.productId) ?? []), ...price(p.subTypeName, p.marketPrice ?? p.midPrice ?? p.lowPrice, 'USD')]);
   return (products?.results ?? []).flatMap(p => {
@@ -180,7 +180,9 @@ function fullIndex(game) {
     const groups = await groupsOf(game);
     job.total = groups.length;
     const cards = [];
-    for (const g of groups) { cards.push(...await groupCards(game, g).catch(() => [])); job.done++; }
+    const parts = Array(groups.length), left = groups.keys();
+    await Promise.all(Array.from({ length: 6 }, async () => { for (const i of left) { parts[i] = await groupCards(game, groups[i]).catch(() => []); job.done++; } }));
+    cards.push(...parts.flat());
     if (!cards.length) throw new Error('lista vazia');
     job.cards = cards;
   })().catch(() => syncing.delete(game));
@@ -251,7 +253,7 @@ export const PROVIDERS = { pokemon, magic, yugioh, lorcana, ...Object.fromEntrie
 export const PAGE = 30;
 const slice = (list, page) => list.slice((page - 1) * PAGE, page * PAGE);
 
-let dexOrder = { from: null, list: [] }; // ordenar 20 mil cartas a cada página pesaria no servidor
+let dexOrder = { from: null, list: [] }; // ordenar 20 mil cartas a cada página pesaria no aparelho
 const BROWSE = {
   async pokemon(page) {
     const [sets, all] = await Promise.all([getCached(`${DEX}/en/sets`), getCached(`${DEX}/en/cards`)]);

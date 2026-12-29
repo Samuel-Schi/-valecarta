@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCodes, similarity, guessName } from '../public/parse.js';
-import { clean } from '../lib/info.js';
+import { clean } from '../public/data/info.js';
 const first = (t, g) => parseCodes(t, g)[0];
 const cases = [
   ['MEW EN 199/165', { game: 'pokemon', number: '199', total: '165' }],

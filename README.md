@@ -9,10 +9,12 @@ Consulte o preço de uma carta por foto, câmera, nome ou código. Valores calcu
 
 A câmera só abre em `localhost` ou em endereço `https`. Para usar no celular, publique o site.
 
-## Publicar
-Precisa de uma hospedagem que rode Node (só HTML estático não basta). No Render:
-1. Suba esta pasta para um repositório no GitHub.
-2. No Render, escolha New > Blueprint e selecione o repositório. O `render.yaml` já traz a configuração.
+## Publicar na Cloudflare
+O plano gratuito basta e o site não "dorme". A configuração está em `wrangler.jsonc`.
+- Pelo terminal: `npx wrangler login` (uma vez) e depois `npx wrangler deploy`.
+- Automático: no painel da Cloudflare, crie um Worker a partir deste repositório. Cada mudança no ramo `main` publica sozinha.
+
+O Render continua funcionando como reserva, com `render.yaml` e `server.js`.
 
 ## Jogos e fontes
 | Jogo | Fonte |
@@ -23,18 +25,16 @@ Precisa de uma hospedagem que rode Node (só HTML estático não basta). No Rend
 | Lorcana | Lorcast |
 | One Piece, Digimon, Dragon Ball Fusion World, Dragon Ball Super (Masters), Flesh and Blood, Star Wars Unlimited, Gundam, Riftbound, Union Arena, Final Fantasy, Grand Archive | TCGCSV |
 
-Fontes reservas, usadas só quando a principal falha ou não conhece o código: OPTCG API (One Piece), SWU-DB (Star Wars), Digimoncard.io e Riftcodex (as duas últimas sem preço). A ficha da carta (`lib/info.js`) vem em português no Pokémon, no Magic e no Yu-Gi-Oh! quando a fonte tem a tradução.
+Fontes reservas, usadas só quando a principal falha ou não conhece o código: OPTCG API (One Piece), SWU-DB (Star Wars), Digimoncard.io e Riftcodex (as duas últimas sem preço). A ficha da carta (`public/data/info.js`) vem em português no Pokémon, no Magic e no Yu-Gi-Oh! quando a fonte tem a tradução.
 
-O câmbio vem da ExchangeRate-API, com a Frankfurter de reserva. Tudo fica em cache para respeitar os limites das fontes. Leia os termos de cada uma antes de cobrar pelo site.
+O câmbio vem da ExchangeRate-API, com a Frankfurter de reserva. As consultas saem do aparelho da pessoa, em segundo plano (`public/data/`), e ficam guardadas nele por até um dia. TCGCSV e SWU-DB não aceitam acesso direto, então passam pela ponte em `worker/index.js`, que também guarda cópia. Leia os termos de cada uma antes de cobrar pelo site.
 
 ## Configuração (opcional)
-A leitura da foto é feita no próprio aparelho, de graça. O site não usa chaves nem senhas.
+A leitura da foto é feita no próprio aparelho, de graça. O site não usa chaves nem senhas. Estas opções só valem para o `server.js`.
 
 | Variável | Para que serve | Padrão |
 |---|---|---|
 | `PORT` | Porta | 3000 |
-| `APP_USER_AGENT` | Como o site se identifica nas APIs; ponha seu contato | Valecarta/1.0.0 |
-| `CACHE_DIR` | Pasta do cache | .cache |
 | `TRUST_PROXY` | Use 1 atrás de um proxy, como no Render | desligada |
 
 ## Testes
