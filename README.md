@@ -21,9 +21,11 @@ Precisa de uma hospedagem que rode Node (só HTML estático não basta). No Rend
 | Magic | Scryfall |
 | Yu-Gi-Oh! | YGOPRODeck |
 | Lorcana | Lorcast |
-| One Piece, Digimon, Dragon Ball Fusion World, Flesh and Blood, Star Wars Unlimited, Gundam, Riftbound | TCGCSV |
+| One Piece, Digimon, Dragon Ball Fusion World, Dragon Ball Super (Masters), Flesh and Blood, Star Wars Unlimited, Gundam, Riftbound, Union Arena, Final Fantasy, Grand Archive | TCGCSV |
 
-O câmbio vem da ExchangeRate-API. Tudo fica em cache para respeitar os limites das fontes. Leia os termos de cada uma antes de cobrar pelo site.
+Fontes reservas, usadas só quando a principal falha ou não conhece o código: OPTCG API (One Piece), SWU-DB (Star Wars), Digimoncard.io e Riftcodex (as duas últimas sem preço). A ficha da carta (`lib/info.js`) vem em português no Pokémon, no Magic e no Yu-Gi-Oh! quando a fonte tem a tradução.
+
+O câmbio vem da ExchangeRate-API, com a Frankfurter de reserva. Tudo fica em cache para respeitar os limites das fontes. Leia os termos de cada uma antes de cobrar pelo site.
 
 ## Configuração (opcional)
 A leitura da foto é feita no próprio aparelho, de graça. O site não usa chaves nem senhas.
@@ -41,7 +43,7 @@ A leitura da foto é feita no próprio aparelho, de graça. O site não usa chav
 ## Como funciona
 A busca leva a uma lista de cartas com foto e preço, com filtro por coleção e ordem por preço. Clicar em um jogo mostra todas as cartas dele, 30 por página. Todo valor aparece com duas casas decimais, e os calculados pelo câmbio trazem a marca "Convertido de" com o preço original.
 
-A câmera acha as bordas da carta e corrige a inclinação, lê o código no lugar em que cada jogo o imprime e só mostra o preço quando o nome confere ou o mesmo código sai em duas leituras. Essa parte fica em `public/scan.js`.
+A câmera lê sozinha, sem botão. Ela acha a carta em qualquer lugar da imagem (a moldura é só uma sugestão), corrige a inclinação, e segue dois caminhos ao mesmo tempo: lê o código no lugar em que cada jogo o imprime (`public/scan.js`) e lê o nome e compara a arte com a foto de cada versão (`public/match.js`). Só afirma o preço quando a arte confere, o nome confere ou o mesmo código sai em duas leituras; na dúvida, mostra as versões para a pessoa escolher.
 
 ## Bibliotecas
 Motion 15.0.3 (animações), vanilla-tilt 1.8.1 (carta em 3D) e Tesseract (leitura do texto). Ficam em `public/vendor`, com as licenças.

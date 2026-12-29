@@ -1,5 +1,6 @@
 import { GAMES, parseCodes, similarity } from '/parse.js';
-import { canvas, findInPhoto, makeVotes, readCard, sharpness } from '/scan.js';
+import { canvas, findInPhoto, locate, makeVotes, readCard, refine, sharpness, strip } from '/scan.js';
+import { rankByArt } from '/match.js';
 import { CURRENCIES, convert, format, cents } from '/money.js';
 
 const $ = id => document.getElementById(id);
@@ -145,6 +146,8 @@ async function loadSamples() {
   const got = await Promise.all(ask.map(a => post('/api/lookup', a).catch(() => null)));
   state.samples = got.flatMap(o => { const card = o?.cards.find(c => c.image && c.prices.length); return card ? [{ card, cards: o.cards }] : []; });
   $('samples').hidden = !state.samples.length;
+  $('hand').replaceChildren(...state.samples.slice(0, 5).map(s => picture(s.card.image, false, s.card.imageAlt)));
+  if (canMove()) window.Motion.animate([...$('hand').children], { opacity: [0, 1] }, { duration: .3, delay: window.Motion.stagger(.05) });
   if (route.view === 'home') paintHome();
 }
 
@@ -242,15 +245,30 @@ function paintDetail() {
   })()));
   const acts = el('div', { className: 'do' }, saveButton(c, at));
   if (c.url?.startsWith('https://')) acts.append(el('a', { className: 'quiet', href: c.url, target: '_blank', rel: 'noopener' }, 'Ver na fonte', icon('external-link')));
-  sheet.append(acts);
+  sheet.append(acts, about(c));
   if (p && state.rates) sheet.append(el('details', {}, el('summary', { textContent: 'Ver em outras moedas' }), el('ul', { className: 'money' }, ...CURRENCIES.filter(x => x[0] !== state.currency).flatMap(([code, name]) => {
     const v = convert(p.amount, p.currency, code, state.rates);
     return v == null ? [] : [el('li', {}, el('span', { textContent: name }), el('span', { className: 'price' }, el('b', { textContent: format(v, code) }), el('span', { className: 'tag' + (code === p.currency ? ' plain' : '') }, code === p.currency ? 'Valor original' : 'Convertido')))];
   }))));
-  sheet.append(el('p', { className: 'source', textContent: `Fonte: ${c.source}` }));
+  sheet.append(el('p', { className: 'source', textContent: `Preço: ${c.source}` }));
   const back = button('link back', 'Voltar aos resultados', () => (route.inside ? history.back() : go({ ...route, sel: null }, 'replace')), 'arrow-left');
   box.replaceChildren(...(found.get(route.run).cards.length > 1 ? [back] : []), sheet);
   tilt(art);
+}
+/** Ficha da carta (tipo, texto, artista). Aparece sozinha quando a resposta chega; sem dados, some. */
+const sheets = new Map();
+function about(c) {
+  const box = el('section', { className: 'about' }, el('h3', { textContent: 'Sobre a carta' }), el('p', { className: 'bone line' }), el('p', { className: 'bone line' }));
+  const key = keyOf(c);
+  if (!sheets.has(key)) sheets.set(key, post('/api/info', { game: c.game, id: c.id, number: c.number, set: c.set }).then(o => o.info).catch(() => { sheets.delete(key); return null; }));
+  sheets.get(key).then(i => {
+    if (!i) return box.remove();
+    box.replaceChildren(el('h3', { textContent: 'Sobre a carta' }),
+      ...(i.facts.length ? [el('dl', {}, ...i.facts.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }))))] : []),
+      ...i.text.map(t => el('div', { className: 'rule', lang: i.lang === 'pt' ? 'pt-BR' : 'en' }, t.title ? el('strong', { textContent: t.title }) : null, t.body ? el('p', { textContent: t.body }) : null)),
+      el('p', { className: 'source', textContent: `Ficha: ${i.source}${i.lang === 'pt' ? '' : ', em inglês'}` }));
+  });
+  return box;
 }
 let runs = 0;
 function paintPager({ total, cards }) {
@@ -310,138 +328,268 @@ async function post(url, data) {
 /* ---------- câmera e leitura ---------- */
 const video = $('video'), view = $('view');
 const status = t => { if ($('status').textContent !== t) $('status').textContent = t; };
-let stream = null, ocr = null, busy = false, locked = null, lastThumb = null, lastName = '', lastPlace = null, misses = 0, turns = 0, session = 0;
+let stream = null, ocr = null, busy = false, locked = null, lastThumb = null, lastName = '', lastPlace = null, misses = 0, turns = 0, session = 0, offered = null;
 const votes = makeVotes();
 
-const loadOcr = () => (ocr ??= (async () => {
-  const w = await Tesseract.createWorker('eng', 1, { workerPath: '/vendor/worker.min.js', corePath: '/vendor', langPath: '/vendor', workerBlobURL: false });
-  return w;
-})().catch(e => { ocr = null; throw e; }));
+// Dois leitores em paralelo (código e nome) quando o aparelho aguenta; senão, um só.
+const lanes = (navigator.hardwareConcurrency ?? 2) >= 4 && (navigator.deviceMemory ?? 4) >= 3 ? 2 : 1;
+const loadOcr = () => (ocr ??= Promise.all(Array.from({ length: lanes }, async () => ({
+  w: await Tesseract.createWorker('eng', 1, { workerPath: '/vendor/worker.min.js', corePath: '/vendor', langPath: '/vendor', workerBlobURL: false }), mode: null, last: Promise.resolve(),
+}))).catch(e => { ocr = null; throw e; }));
 
-/** Recorta do vídeo a moldura com uma folga em volta, na resolução original da câmera. */
-function grabCard() {
-  const g = document.querySelector('.guide').getBoundingClientRect(), v = video.getBoundingClientRect(), vw = video.videoWidth, vh = video.videoHeight;
-  const k = Math.max(v.width / vw, v.height / vh), w = g.width / k, h = g.height / k;
-  const x = (g.left - v.left + (vw * k - v.width) / 2) / k, y = (g.top - v.top + (vh * k - v.height) / 2) / k;
-  const x0 = Math.max(0, x - w * .13), y0 = Math.max(0, y - w * .13), x1 = Math.min(vw, x + w * 1.13), y1 = Math.min(vh, y + h + w * .13);
-  const src = canvas(x1 - x0, y1 - y0);
+/** Onde o vídeo aparece na tela: escala e quanto sobra de cada lado (ele cobre a área toda). */
+function placement() {
+  const v = video.getBoundingClientRect(), vw = video.videoWidth, vh = video.videoHeight, k = Math.max(v.width / vw, v.height / vh);
+  return { v, vw, vh, k, dx: (vw * k - v.width) / 2, dy: (vh * k - v.height) / 2 };
+}
+/** Tira do vídeo só a região pedida, na resolução original da câmera. */
+function cut(x, y, w, h, k = 1) {
+  const x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(video.videoWidth, x + w), y1 = Math.min(video.videoHeight, y + h);
+  const src = canvas((x1 - x0) * k, (y1 - y0) * k);
   src.getContext('2d', { willReadFrequently: true }).drawImage(video, x0, y0, x1 - x0, y1 - y0, 0, 0, src.width, src.height);
+  return { src, x0, y0 };
+}
+/** Recorta a carta de onde ela estiver. Sem achar as bordas, usa a área da moldura. */
+function grabCard() {
+  const quad = locate(video, video.videoWidth, video.videoHeight);
+  if (quad) {
+    const xs = quad.map(p => p[0]), ys = quad.map(p => p[1]), x = Math.min(...xs), y = Math.min(...ys), w = Math.max(...xs) - x, h = Math.max(...ys) - y;
+    const gap = w * .2, k = Math.min(1, 1700 / w), { src, x0, y0 } = cut(x - gap, y - gap, w + gap * 2, h + gap * 2, k);
+    return { src, quad: quad.map(([px, py]) => [(px - x0) * k, (py - y0) * k]) };
+  }
+  const g = document.querySelector('.guide').getBoundingClientRect(), { v, k, dx, dy } = placement(), w = g.width / k, h = g.height / k;
+  const x = (g.left - v.left + dx) / k, y = (g.top - v.top + dy) / k, { src, x0, y0 } = cut(x - w * .13, y - w * .13, w * 1.26, h + w * .26);
   return { src, guide: { x: x - x0, y: y - y0, w, h } };
 }
-/** Pega três quadros seguidos e fica com o mais nítido. */
+/** Pega três quadros seguidos e fica com o mais nítido, de preferência um em que a carta foi achada. */
 async function grabSharp() {
   let best = null;
   for (let i = 0; i < 3; i++) {
     if (i) await sleep(70);
     if (!stream) return null;
     const shot = grabCard(), s = sharpness(shot.src);
-    if (!best || s > best.s) best = { ...shot, s };
+    if (!best || (!!shot.quad === !!best.quad ? s > best.s : shot.quad)) best = { ...shot, s };
   }
+  if (best.quad) best.quad = refine(best.src, best.quad);
   return best;
 }
-function thumb({ src, guide: g }) {
+/** Miniatura da carta já endireitada: não muda quando a mão treme, só quando a carta é outra. */
+function thumb({ src, guide: g, quad }) {
   const c = canvas(24, 34), x = c.getContext('2d', { willReadFrequently: true });
-  x.drawImage(src, g.x, g.y, g.w, g.h, 0, 0, 24, 34);
+  x.imageSmoothingQuality = 'high';
+  if (quad) x.drawImage(strip(src.getContext('2d').getImageData(0, 0, src.width, src.height), quad, [0, 0, 1, 1], 96), 0, 0, 24, 34);
+  else x.drawImage(src, g.x, g.y, g.w, g.h, 0, 0, 24, 34);
   const d = x.getImageData(0, 0, 24, 34).data;
-  return Array.from({ length: 816 }, (_, i) => (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3);
+  return Object.assign(Array.from({ length: 816 }, (_, i) => (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3), { exact: !!quad });
 }
+/** Contorno que acompanha a carta na tela, para a pessoa ver que ela foi achada. */
+let goal = null, drawn = null;
+function glide(mine) {
+  if (stream !== mine) return;
+  if (goal) {
+    const jump = !drawn || calm.matches || Math.hypot(goal[0][0] - drawn[0][0], goal[0][1] - drawn[0][1]) > video.videoWidth * .25;
+    drawn = jump ? goal : drawn.map((p, i) => [p[0] + (goal[i][0] - p[0]) * .3, p[1] + (goal[i][1] - p[1]) * .3]);
+    const { k, dx, dy } = placement();
+    $('edge').setAttribute('points', drawn.map(([x, y]) => `${(x * k - dx).toFixed(1)},${(y * k - dy).toFixed(1)}`).join(' '));
+  } else drawn = null;
+  requestAnimationFrame(() => glide(mine));
+}
+async function follow(mine) {
+  let gone = 0;
+  goal = drawn = null; glide(mine);
+  while (stream === mine) {
+    const t = performance.now();
+    if (!document.hidden && video.videoWidth) {
+      const quad = locate(video, video.videoWidth, video.videoHeight);
+      gone = quad ? 0 : gone + 1;
+      if (quad) goal = quad; else if (gone > 3) goal = null; // uma falha isolada não pisca o contorno
+      view.toggleAttribute('data-seen', !!goal);
+    }
+    await sleep(Math.max(70, (performance.now() - t) * 2)); // em aparelho lento, sobra tempo para a leitura
+  }
+}
+/** Tocar na imagem foca naquele ponto, nos aparelhos que permitem. */
+view.addEventListener('click', e => {
+  const track = stream?.getVideoTracks()[0], caps = track?.getCapabilities?.() ?? {};
+  if (e.target.closest('button') || !caps.focusMode?.includes('single-shot')) return;
+  const { v, vw, vh, k, dx, dy } = placement(), point = { x: (e.clientX - v.left + dx) / k / vw, y: (e.clientY - v.top + dy) / k / vh };
+  track.applyConstraints({ advanced: [{ focusMode: 'single-shot', pointsOfInterest: [point] }] }).catch(() => {});
+  if (caps.focusMode.includes('continuous')) setTimeout(() => { if (track.readyState === 'live') track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}); }, 4000);
+});
+// Semelhança mínima para sugerir uma versão, para afirmar que é ela, e distância que separa duas versões.
+const ART = .6, SURE = .75, NEAR = .06;
 const diff = (a, b) => (a && b ? a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length : 255);
 
-async function readText(image, sparse) {
-  const w = await loadOcr(), mode = sparse ? '11' : '6';
-  if (w.mode !== mode) { await w.setParameters({ tessedit_pageseg_mode: mode }); w.mode = mode; }
-  return (await w.recognize(image)).data.text;
+async function readText(image, sparse, lane = 0) {
+  const all = await loadOcr(), o = all[lane % all.length], mode = sparse ? '11' : '6';
+  const job = o.last.then(async () => { // um texto por vez em cada leitor, com o modo certo
+    if (o.mode !== mode) { await o.w.setParameters({ tessedit_pageseg_mode: mode }); o.mode = mode; }
+    return (await o.w.recognize(image)).data.text;
+  });
+  o.last = job.catch(() => {});
+  return job;
 }
 
-/** Uma tentativa de leitura. `force` = a pessoa pediu (botão ou foto). `sure` diz se dá para confiar. */
-async function attempt({ src, guide, quad }, force, turn = 0) {
-  const { text, codes, name, place } = await readCard(readText, src, guide, state.game, turn, lastPlace, quad);
-  if (place) lastPlace = place;
-  const steady = name.length >= 4 && similarity(name, lastName) > .8;
-  lastName = name;
-  votes.add(codes);
-  let out = null;
-  if (codes.length || ((force || steady) && name)) out = await post('/api/lookup', { text, name, game: state.game });
-  if (out?.warming) return out;
-  if (!out?.cards.length && out?.sourceDown) throw new Error('A fonte de preços não respondeu. Tente de novo em instantes.');
-  return out && { ...out, sure: !out.exact || votes.sure(codes, name, out.cards) };
+/**
+ * Confere a leitura pela arte e escolhe a versão certa. Sem certeza, devolve só as versões parecidas
+ * e `exact: false`, para a pessoa escolher.
+ */
+const allOf = new Map();
+async function byArt(shot, out, name) {
+  if (!shot.quad || !out?.cards.length || out.cards[0].game === 'yugioh') return out; // no Yu-Gi-Oh! a arte é a mesma em todas as edições
+  const game = out.cards[0].game, light = !out.exact && (game === 'pokemon' || game === 'magic');
+  let pool = out.cards;
+  if (light) {
+    const key = `${game}:${out.cards[0].name}`;
+    if (!allOf.has(key)) allOf.set(key, post('/api/versions', { game, name: out.cards[0].name }).then(r => r.cards).catch(() => { allOf.delete(key); return []; }));
+    // A lista leve traz todas as versões; o nome lido pode ter achado alguma a mais.
+    const more = await allOf.get(key), have = new Set(more.map(c => c.id));
+    pool = [...more, ...out.cards.filter(c => !have.has(c.id))];
+  }
+  const rank = await rankByArt(shot.src, shot.quad, pool);
+  // Nome lido errado: a arte não parece com nenhuma versão. Melhor continuar lendo do que sugerir outra carta.
+  if (!out.exact && rank.length >= pool.length * .7 && rank[0]?.score < .35) return { ...out, cards: [] };
+  if (!rank.length || rank[0].score < ART) return out;
+  let close = rank.filter(r => r.score > rank[0].score - NEAR).slice(0, 8);
+  if (light) {
+    const full = [...out.cards, ...((await post('/api/versions', { game, ids: close.map(r => r.card.id) }).catch(() => null))?.cards ?? [])];
+    close = close.flatMap(r => { const card = full.find(c => c.id === r.card.id); return card ? [{ ...r, card }] : []; });
+    if (!close.length) return out;
+  }
+  // Só afirma a versão pela arte com semelhança alta e sem candidata faltando, senão a segunda mais parecida venceria.
+  const only = close.length === 1 && rank[0].score >= SURE && (rank.complete || out.exact), first = close.map(r => r.card), keys = new Set(first.map(keyOf));
+  return { ...out, picked: only, exact: out.exact || only, sure: only || !out.exact || out.sure || rank[0].score >= SURE, cards: [...first, ...(out.exact || only ? out.cards.filter(c => !keys.has(keyOf(c))) : [])] };
 }
-const forget = () => { misses = turns = 0; lastName = ''; votes.clear(); };
+
+/**
+ * Uma tentativa de leitura, por dois caminhos ao mesmo tempo: nome + arte e código impresso.
+ * O primeiro que tiver certeza responde. `force` = consulta mesmo com um nome duvidoso.
+ */
+async function attempt(shot, force, turn = 0) {
+  const { src, guide, quad } = shot, certain = o => !!o?.exact && o.sure;
+  let onName, done = false;
+  const look = async (text, name, judge) => {
+    const out = await post('/api/lookup', { text, name, game: state.game });
+    if (!out.warming && !out.cards.length && out.sourceDown) throw new Error('A fonte de preços não respondeu. Tente de novo em instantes.');
+    return out.warming ? out : byArt(shot, { ...out, sure: judge(out) }, name);
+  };
+  const byName = new Promise(resolve => {
+    onName = name => {
+      const steady = name.length >= 4 && similarity(name, lastName) > .8;
+      lastName = name;
+      resolve(name && (force || steady || (quad && /\p{Lu}\p{L}{3}/u.test(name))) ? look('', name, () => true).catch(error => ({ error })) : null);
+    };
+  });
+  const byCode = readCard(readText, src, guide, state.game, turn, lastPlace, quad ?? undefined, { onName, alive: () => !done }).then(({ text, codes, name, place }) => {
+    if (place) lastPlace = place;
+    votes.add(codes);
+    return codes.length && !done ? look(text, name, out => !out.exact || votes.sure(codes, name, out.cards)) : null;
+  });
+  byCode.catch(() => {});
+  try {
+    const quick = byName.then(o => (certain(o) ? o : byCode)), full = byCode.then(async o => (certain(o) ? o : (await byName) ?? o));
+    const first = await Promise.race([quick, full]);
+    const out = certain(first) ? first : await full;
+    if (out?.error) throw out.error;
+    return out;
+  } finally { done = true; }
+}
+const forget = () => { misses = turns = 0; offered = null; lastName = ''; votes.clear(); };
 
 const warmingText = w => (w.total ? `Baixando os preços de ${GAMES[w.game]}: ${w.done} de ${w.total} coleções` : `Baixando os preços de ${GAMES[w.game]}…`);
 
-async function scan(force = false) {
+async function scan() {
   if (busy || !stream || !video.videoWidth) return;
   busy = true;
   try {
     const shot = await grabSharp();
     if (!shot) return;
     const t = thumb(shot);
-    if (locked && !force) { // já mostrou o preço: espera trocar a carta
-      if (diff(t, locked) < 26) return;
+    // Contorno e moldura dão miniaturas diferentes, então só se comparam as do mesmo tipo.
+    const same = b => b && b.exact === t.exact, other = b => same(b) && diff(t, b) > 26;
+    if (locked) { // já mostrou o preço: espera trocar a carta
+      if (!other(locked)) return;
       locked = null; forget(); view.dataset.state = 'live';
     }
-    const moving = diff(t, lastThumb) > 9;
-    if (diff(t, lastThumb) > 26) forget(); // outra carta: os votos da anterior não valem
+    const moving = !same(lastThumb) || diff(t, lastThumb) > 9;
+    if (other(lastThumb)) forget(); // outra carta: os votos da anterior não valem
     lastThumb = t;
-    if (moving && !force) { status('Encaixe a carta na moldura'); return; }
-    if (Math.max(...t) - Math.min(...t) < 40) { status('Encaixe a carta na moldura'); return; }
+    // Com a carta achada, dá para ler mesmo com a mão tremendo. Sem ela, só com a imagem parada.
+    if (!shot.quad && (moving || Math.max(...t) - Math.min(...t) < 40)) { status('Mostre a carta inteira, a um palmo da câmera'); return; }
     status(ocr ? 'Lendo a carta…' : 'Preparando a leitura…');
-    const mine = session, out = await attempt(shot, force, turns++);
-    if (mine !== session) return;
-    if (out?.cards.length && !out.sure && !force) status('Confirmando a leitura…');
-    else if (out?.cards.length) {
-      misses = 0; view.dataset.state = 'found'; camFound(out.cards);
-      locked = thumb(grabCard()); // o preço na tela encolhe a moldura: compara daqui para a frente com ela assim
+    const mine = session, out = await attempt(shot, misses >= 3, turns++); // depois de três falhas, tenta também só pelo nome
+    if (mine !== session || locked) return; // trocou de jogo, ou a pessoa já escolheu a versão
+    if (out?.cards.length && !out.sure) status('Confirmando a leitura…');
+    else if (out?.cards.length > 1 && !out.exact) {
+      // Só o nome foi lido: mostra as versões e continua tentando o código, que diz qual é.
+      if (offered !== keyOf(out.cards[0])) { offered = keyOf(out.cards[0]); camFound(out.cards, -1); }
+      status('Lendo o código para achar a versão…');
+    } else if (out?.cards.length) {
+      misses = 0; view.dataset.state = 'found'; camFound(out.cards); navigator.vibrate?.(60);
+      locked = t;
       status('Pronto. Mostre a próxima carta.');
     } else if (out?.warming) status(warmingText(out.warming));
-    else { misses++; status(misses < 3 ? 'Lendo a carta…' : 'Aproxime e evite reflexo no rodapé'); }
+    else { misses++; status(misses < 3 ? 'Lendo a carta…' : misses % 2 ? 'Incline um pouco para tirar o reflexo' : 'Afaste até a imagem ficar nítida'); }
   } catch (e) { status(e.message || 'Não consegui ler. Tente de novo.'); await sleep(2500); }
   finally { busy = false; }
 }
 
-/** Mostra a carta lida sem sair da câmera, para ler várias em sequência. */
-function camFound(cards) {
-  const c = cards[0], more = cards.length > 1;
-  $('found').replaceChildren(picture(c.image, false, c.imageAlt), el('div', {}, el('p', { className: 'name', textContent: c.name }), el('p', { className: 'source', textContent: metaOf(c) }), priceTag(c.prices[0])),
-    el('div', { className: 'do' }, saveButton(c, 0, 'quiet'), button('quiet', more ? `Conferir ${cards.length} versões` : 'Ver detalhes', () => { $('cam').close(); showCards(cards, { photo: true, game: state.game }); })));
-  $('found').hidden = false;
-  navigator.vibrate?.(60);
+/** Carta lida: preço, versões e ficha aparecem na hora, sem sair da câmera, para ler várias em sequência. */
+function camFound(cards, at = 0) {
+  // at = -1: só o nome foi lido e há várias versões; a pessoa escolhe antes de ver um preço em destaque.
+  const c = cards[at], p = c?.prices[0], text = show(p), box = $('found');
+  const versions = cards.length > 1 ? el('div', { className: 'versions' }, el('h3', { textContent: at < 0 ? `${cards[0].name}: qual destas é a sua?` : `${cards.length} versões. Toque na sua:` }), el('div', { className: 'strip' }, ...cards.slice(0, 20).map((v, i) => {
+    const b = el('button', { type: 'button', onclick: () => { locked = lastThumb; view.dataset.state = 'found'; status('Pronto. Mostre a próxima carta.'); const x = box.querySelector('.strip').scrollLeft; camFound(cards, i); const s = box.querySelector('.strip'); s.scrollLeft = x; s.children[i].focus({ preventScroll: true }); } }, picture(v.image, false, v.imageAlt), el('span', { textContent: show(v.prices[0]) }));
+    b.setAttribute('aria-pressed', i === at); b.setAttribute('aria-label', `${v.name}, ${metaOf(v)}, ${show(v.prices[0])}`);
+    return b;
+  }))) : null;
+  if (!c) box.replaceChildren(versions);
+  else box.replaceChildren(
+    el('div', { className: 'hit' }, picture(c.image, false, c.imageAlt), el('div', {}, el('p', { className: 'name', textContent: c.name }), el('p', { className: 'source', textContent: metaOf(c) }), el('p', { className: 'sticker' + (p ? '' : ' none'), textContent: text }), tag(p))),
+    ...(versions ? [versions] : []),
+    ...(c.prices.length > 1 ? [el('ul', { className: 'others' }, ...c.prices.slice(1).map(x => el('li', {}, el('span', { textContent: x.label }), el('b', { textContent: show(x) }))))] : []),
+    el('div', { className: 'do' }, saveButton(c, 0), button('quiet', 'Abrir página da carta', () => { $('cam').close(); showCards(cards, { game: state.game }); go({ ...route, sel: keyOf(c) }, 'replace'); })),
+    about(c));
+  if (box.hidden || at <= 0) box.scrollTop = 0;
+  box.hidden = false;
 }
 function cameraOff() {
   stream?.getTracks().forEach(t => t.stop());
   stream = null; session++; locked = null; lastThumb = null; forget(); video.srcObject = null;
-  view.dataset.state = 'idle'; status(''); $('torch').hidden = true;
+  view.dataset.state = 'idle'; view.removeAttribute('data-seen'); status(''); $('torch').hidden = true;
 }
 function camError(title, text) {
-  status(''); $('shoot').disabled = true;
+  status('');
   $('cammsg').replaceChildren(el('strong', { textContent: title }), el('p', { textContent: text }));
   $('cammsg').hidden = false;
 }
 async function openCamera() {
   const cam = $('cam');
-  $('cammsg').hidden = $('found').hidden = true; $('shoot').disabled = true;
+  $('cammsg').hidden = $('found').hidden = true;
   if (!cam.open) cam.showModal();
-  if (!navigator.mediaDevices?.getUserMedia) return camError('A câmera precisa de um endereço seguro', 'Abra o site por https ou envie uma foto da carta.');
+  if (!navigator.mediaDevices?.getUserMedia) return camError('A câmera precisa de um endereço seguro', 'Abra o site por https ou use “Enviar foto” na tela inicial.');
   status('Abrindo a câmera…');
   let mine;
   try {
-    mine = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } });
+    mine = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
   } catch (e) {
-    return e.name === 'NotAllowedError' ? camError('A câmera está bloqueada', 'Libere a câmera nas permissões do navegador e abra de novo, ou envie uma foto.')
-      : camError('Não encontrei uma câmera livre', 'Feche outros programas que usam a câmera ou envie uma foto da carta.');
+    return e.name === 'NotAllowedError' ? camError('A câmera está bloqueada', 'Libere a câmera nas permissões do navegador e abra de novo, ou use “Enviar foto” na tela inicial.')
+      : camError('Não encontrei uma câmera livre', 'Feche outros programas que usam a câmera ou use “Enviar foto” na tela inicial.');
   }
   if (!cam.open) return mine.getTracks().forEach(t => t.stop()); // fechou antes de abrir
   stream = mine;
   video.srcObject = stream;
   await video.play().catch(() => {});
   if (stream !== mine) return;
-  view.dataset.state = 'live'; $('shoot').disabled = false; status('Encaixe a carta na moldura');
+  view.dataset.state = 'live'; status('Mostre a carta inteira, a um palmo da câmera');
   const track = stream.getVideoTracks()[0], caps = track.getCapabilities?.() ?? {};
   if (caps.focusMode?.includes('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+  // Um pouco de zoom deixa a carta grande sem encostar o celular nela, distância em que a câmera não foca.
+  if (caps.zoom?.max >= 1.6 && caps.zoom.min <= 1.6) track.applyConstraints({ advanced: [{ zoom: 1.6 }] }).catch(() => {});
   $('torch').hidden = !caps.torch;
   track.onended = () => { cameraOff(); camError('A câmera parou', 'Feche esta janela e abra a câmera de novo.'); };
   loadOcr().catch(() => {});
+  follow(mine);
   while (stream === mine) { if (!document.hidden) await scan(); await sleep(locked ? 350 : 500); }
 }
 
@@ -466,7 +614,7 @@ async function readPhoto(file) {
     }
     forget();
     if (run !== searchRun) return;
-    if (out?.cards.length) showCards(out.cards, { photo: true, game: state.game, how: 'replace' });
+    if (out?.cards.length) showCards(out.cards, { photo: !out.picked, game: state.game, how: 'replace' }, out.picked);
     else if (out?.warming) fail(warmingText(out.warming), 'Na primeira vez isso demora um pouco. Envie a foto de novo em um minuto.');
     else fail('Não reconheci a carta', 'Recorte a foto rente à carta, com o código do rodapé nítido, ou busque pelo nome.');
   } catch (e) { fail('Não consegui ler esta foto', e.message || 'Tente outra imagem.'); }
@@ -561,7 +709,6 @@ $('search').onsubmit = e => { e.preventDefault(); const q = $('q').value.trim();
 for (const b of document.querySelectorAll('[data-cam]')) b.onclick = openCamera;
 $('close').onclick = () => $('cam').close();
 $('cam').onclose = () => { cameraOff(); document.body.append($('toast')); };
-$('shoot').onclick = () => { locked = null; scan(true); };
 $('torch').onclick = async () => {
   const on = $('torch').getAttribute('aria-pressed') !== 'true';
   try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); $('torch').setAttribute('aria-pressed', on); } catch { $('torch').hidden = true; }
@@ -581,4 +728,7 @@ if (start.get('q')) { const g = start.get('jogo') ?? 'auto'; pick(g in GAMES ? g
 else if (Object.hasOwn(GAMES, start.get('jogo') ?? '')) browse(start.get('jogo'), Math.max(1, parseInt(start.get('pagina')) || 1), 'replace');
 else go({ view: start.has('lista') ? 'list' : 'home' }, 'replace');
 loadSamples();
-fetch('/api/config').then(r => r.json()).then(c => { state.rates = c.rates; state.ratesAt = c.ratesAt; paint(); }).catch(() => {});
+(async function loadRates(tries = 4) {
+  const c = await fetch('/api/config').then(r => r.json()).catch(() => null);
+  if (c?.rates) { state.rates = c.rates; state.ratesAt = c.ratesAt; paint(); } else if (tries) { await sleep(6000); loadRates(tries - 1); }
+})();

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Valecarta: consulte o preço da sua carta por foto ou nome</title>
 <meta name="description" content="Tire uma foto ou digite o nome de uma carta de Pokémon, Magic, Yu-Gi-Oh!, One Piece e outros jogos e veja quanto ela vale.">
-<meta name="theme-color" content="#1b3fd8">
+<meta name="theme-color" content="#0c1816">
 <link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" href="/fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/styles.css">
@@ -19,8 +19,9 @@
     <button id="mylist" class="listbtn" type="button"><svg aria-hidden="true"><use href="#i-bookmark"/></svg><span class="lbl">Minha lista</span><b id="count"></b></button>
   </div>
   <div class="intro">
-    <h2>Quanto vale a sua carta?</h2>
-    <p>Busque pelo nome, pelo código impresso ou por uma foto.</p>
+    <div><h2>Quanto vale a sua carta?</h2>
+    <p>Aponte a câmera e o preço aparece sozinho.</p></div>
+    <div id="hand" aria-hidden="true"></div>
   </div>
   <form id="search" role="search">
     <label class="sr" for="q">Nome ou código da carta</label>
@@ -32,7 +33,7 @@
     </div>
   </form>
   <div class="byphoto">
-    <button type="button" class="ghost" data-cam><svg aria-hidden="true"><use href="#i-camera"/></svg>Abrir câmera</button>
+    <button type="button" class="primary" data-cam><svg aria-hidden="true"><use href="#i-camera"/></svg>Ler com a câmera</button>
     <label class="ghost"><svg aria-hidden="true"><use href="#i-image-up"/></svg>Enviar foto<input type="file" class="file" accept="image/*"></label>
     <span class="drop">ou arraste uma imagem para cá</span>
   </div>
@@ -70,19 +71,16 @@
   <p>Site independente, sem ligação com as editoras dos jogos. <a href="https://www.exchangerate-api.com" rel="noopener">Câmbio: Exchange Rate API</a>.</p>
 </footer>
 <dialog id="cam" aria-labelledby="camtitle">
-  <div class="camtop"><h2 id="camtitle">Mostre a carta</h2><button id="close" class="icon" type="button" aria-label="Fechar câmera"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="camtop"><h2 id="camtitle">Leitura automática</h2><button id="close" class="icon" type="button" aria-label="Fechar câmera"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
   <div class="view" id="view" data-state="idle">
     <video id="video" playsinline muted></video>
     <div class="guide" aria-hidden="true"></div>
+    <svg class="edge" aria-hidden="true"><polygon id="edge"/></svg>
     <p class="status" id="status" role="status"></p>
     <div class="cammsg" id="cammsg" hidden></div>
     <button id="torch" class="icon" type="button" aria-pressed="false" aria-label="Lanterna" hidden><svg aria-hidden="true"><use href="#i-flashlight"/></svg></button>
   </div>
   <div id="found" hidden></div>
-  <div class="camactions">
-    <button id="shoot" class="primary" type="button">Ler agora</button>
-    <label class="ghost"><svg aria-hidden="true"><use href="#i-image-up"/></svg>Enviar foto<input type="file" class="file" accept="image/*"></label>
-  </div>
 </dialog>
 <div id="toast" role="status" hidden></div>
 <script src="/vendor/motion.js" defer></script>

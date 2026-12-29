@@ -13,6 +13,10 @@ export const GAMES = {
   starwars:  'Star Wars Unlimited',
   gundam:    'Gundam',
   riftbound: 'Riftbound',
+  dbsuper:   'Dragon Ball Super (Masters)',
+  unionarena: 'Union Arena',
+  finalfantasy: 'Final Fantasy',
+  grandarchive: 'Grand Archive',
 };
 
 const LANG = '(?:EN|PT|ES|FR|DE|IT|JP|JA|KR|SP|PH)';
@@ -68,6 +72,11 @@ export function parseCodes(raw, game = 'auto') {
   if (game === 'onepiece' || game === 'digimon')
     each(/(?<![A-Z0-9])P-(\d{3})(?!\d)/g, m => add({ game, code: `P-${m[1]}` }));
 
+  // Estes repetem o formato de outros jogos, então só valem com o jogo escolhido.
+  if (game === 'dbsuper') each(new RegExp(`(?<![A-Z0-9])(BT|EX|EB|SD|TB|XD|DB|P)(${D}{0,2})-(${D}{2,3})(?!\\d)`, 'g'), m => add({ game, code: `${m[1]}${digits(m[2])}-${digits(m[3])}` }));
+  if (game === 'unionarena') each(/(?<![A-Z0-9])([A-Z]{2,3}\d{2}(?:BT|ST|NC))\/([A-Z0-9]{2,4}-\d-\d{3})/g, m => add({ game, set: m[1], number: `${m[1]}/${m[2]}` }));
+  if (game === 'finalfantasy') each(/(?<![A-Z0-9])(\d{1,2})-(\d{3})([CRHLS])(?![A-Z])/g, m => add({ game, code: `${m[1]}-${m[2]}${m[3]}` }));
+
   // Riftbound: OGN-001/298
   each(/(?<![A-Z0-9])(OG[NS]|SFD|UNL|[A-Z]{3})\s*[-•·.*]?\s*(\d{3}[A-Z]?)\/(\d{3})(?!\d)/g, m => {
     if (game === 'riftbound' || /^(OG[NS]|SFD|UNL)$/.test(m[1])) add({ game: 'riftbound', set: m[1], number: m[2], total: m[3] });
@@ -111,7 +120,7 @@ export function parseCodes(raw, game = 'auto') {
 export function guessName(raw) {
   const lines = String(raw ?? '').split('\n')
     .map(l => l.replace(/\b(BASIC|STAGE\s*\d|B[ÁA]SICO|EST[ÁA]GIO\s*\d|HP|PS)\b.*$/i, '')
-      .replace(/[^\p{L}\p{N}'’.,\- &]/gu, ' ').replace(/(^|\s)\S(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim())
+      .replace(/[^\p{L}\p{N}'’.,\- &]/gu, ' ').replace(/(^|\s)\d{3,}(?=\s|$)/g, ' ').replace(/(^|\s)\S(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim())
     .filter(l => (l.match(/\p{L}/gu) ?? []).length >= 4);
   return lines.sort((a, b) => b.length - a.length)[0]?.slice(0, 60) ?? '';
 }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCodes, similarity, guessName } from '../public/parse.js';
+import { clean } from '../lib/info.js';
 const first = (t, g) => parseCodes(t, g)[0];
 const cases = [
   ['MEW EN 199/165', { game: 'pokemon', number: '199', total: '165' }],
@@ -31,4 +32,11 @@ test('Magic no formato 123/281 quando o jogo está escolhido', () => assert.deep
 test('ST01-001 serve para One Piece e Gundam', () => assert.deepEqual(parseCodes('ST01-001').map(c => c.game), ['onepiece', 'gundam']));
 test('código incompleto e ano do © não viram carta', () => { assert.deepEqual(parseCodes('GD01-04'), []); assert.deepEqual(parseCodes('LEG EN 2021'), []); });
 test('texto comum não vira código', () => assert.deepEqual(parseCodes('Flip a coin. If heads, draw 3 cards.'), []));
-test('nomes', () => { assert.ok(similarity('Charizard ex', 'Charizrd ex') > 0.9); assert.equal(guessName('STAGE\nCharizard ex HP 330 @'), 'Charizard ex'); });
+test('nomes', () => { assert.ok(similarity('Charizard ex', 'Charizrd ex') > 0.9); assert.equal(guessName('STAGE\nCharizard ex HP 330 @'), 'Charizard ex'); assert.equal(guessName('584 Charizard 433'), 'Charizard'); assert.equal(guessName('Android 17'), 'Android 17'); });
+test('jogos que só valem quando escolhidos', () => {
+  assert.deepEqual(first('BT29-001 UC', 'dbsuper'), { game: 'dbsuper', code: 'BT29-001' });
+  assert.deepEqual(first('UP01BT/NIK-2-001', 'unionarena'), { game: 'unionarena', set: 'UP01BT', number: 'UP01BT/NIK-2-001' });
+  assert.deepEqual(first('25-001C', 'finalfantasy'), { game: 'finalfantasy', code: '25-001C' });
+  assert.deepEqual(first('BT29-001 UC'), { game: 'digimon', code: 'BT29-001' });
+});
+test('texto da ficha sai sem HTML', () => assert.equal(clean('<strong>Ação</strong> &amp; 1<br>\r\n<br>fim<script>x</script>'), 'Ação & 1\nfimx'));
