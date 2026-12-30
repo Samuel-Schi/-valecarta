@@ -41,20 +41,30 @@ function origin(p) {
     : el('p', { className: 'origin same' }, el('strong', {}, 'Valor não convertido'), `O câmbio não está disponível agora, então o preço aparece em ${p.currency}.`);
 }
 
-/* ---------- movimento (Motion e vanilla-tilt; sem elas o site funciona igual) ---------- */
+/** Baixa uma biblioteca só quando ela é usada. Se falhar, a próxima chamada tenta de novo. */
+const scripts = new Map();
+function script(src) {
+  if (!scripts.has(src)) scripts.set(src, new Promise((ok, no) => {
+    const s = el('script', { src, onload: ok, onerror: () => { s.remove(); scripts.delete(src); no(new Error('Não consegui preparar a leitura. Verifique a internet.')); } });
+    document.head.append(s);
+  }));
+  return scripts.get(src);
+}
+
+/* ---------- movimento (sem ele o site funciona igual) ---------- */
 const calm = matchMedia('(prefers-reduced-motion: reduce)'), wide = matchMedia('(min-width: 60rem)');
-const canMove = () => !calm.matches && window.Motion && !document.hidden;
+const canMove = () => !calm.matches && !document.hidden;
+const fadeIn = (nodes, frames, duration, gap) => nodes.forEach((n, i) => n.animate(frames, { duration, delay: i * gap, easing: 'ease-out', fill: 'backwards' }));
 function revealGrid(list) {
-  const items = [...list.children].slice(0, 12);
-  if (canMove() && items.length) window.Motion.animate(items, { opacity: [.2, 1], y: [10, 0] }, { duration: .22, delay: window.Motion.stagger(.02) });
+  if (canMove()) fadeIn([...list.children].slice(0, 12), { opacity: [.2, 1], translate: ['0 10px', '0 0'] }, 220, 20);
 }
 function stick() {
   const s = $('detail').querySelector('.sticker');
-  if (s && canMove()) window.Motion.animate(s, { scale: [1.25, 1], opacity: [.3, 1] }, { type: 'spring', stiffness: 480, damping: 26 });
+  if (s && canMove()) s.animate({ scale: [1.25, 1], opacity: [.3, 1] }, { duration: 320, easing: 'cubic-bezier(.3,1.5,.6,1)' });
 }
 function tilt(node) {
-  if (calm.matches || !window.VanillaTilt || !matchMedia('(hover: hover)').matches) return;
-  window.VanillaTilt.init(node, { max: 12, speed: 400, glare: true, 'max-glare': .3, gyroscope: false });
+  if (calm.matches || !matchMedia('(hover: hover)').matches) return;
+  script('/vendor/vanilla-tilt.min.js').then(() => { if (node.isConnected) window.VanillaTilt.init(node, { max: 12, speed: 400, glare: true, 'max-glare': .3, gyroscope: false }); }).catch(() => {});
 }
 
 /* ---------- peças ---------- */
@@ -63,8 +73,9 @@ const metaOf = (c, withGame = true) => [withGame ? GAMES[c.game] : null, c.set, 
 function picture(image, big, spare) {
   const none = () => el('span', { className: 'art noart', textContent: 'Sem imagem' });
   if (!image) return none();
-  // O TCGdex tem a mesma imagem em tamanho maior.
-  const [src, ...next] = [...new Set([big ? image.replace(/\/low\.webp$/, '/high.webp') : image, image, spare])].filter(Boolean);
+  // O TCGdex tem a mesma imagem em tamanho maior; o TCGplayer, em tamanho menor.
+  const fit = u => (big ? u?.replace(/\/low\.webp$/, '/high.webp') : u?.replace(/_in_1000x1000\.jpg$/, '_200w.jpg'));
+  const [src, ...next] = [...new Set([fit(image), image, fit(spare), spare])].filter(Boolean);
   const img = el('img', { className: 'art', alt: '', loading: big ? 'eager' : 'lazy', referrerPolicy: 'no-referrer', src });
   img.onerror = () => { if (next.length) img.src = next.shift(); else img.replaceWith(none()); };
   return img;
@@ -137,17 +148,29 @@ function paintCount() {
 function paintHome() {
   $('recent').hidden = !state.recent.length;
   $('recents').replaceChildren(...state.recent.map(r => button('quiet', r.q, () => { pick(r.game); $('q').value = r.q; search(r.q, r.game); })));
-  if (state.samples.length) $('samplegrid').replaceChildren(...state.samples.map(s => el('li', {}, tile(s.card, () => { pick('auto'); $('q').value = s.card.name; showCards(s.cards, { q: s.card.name, game: 'auto' }, true); }))));
+  if (!state.samples.length) return void loadSamples();
+  $('samplegrid').replaceChildren(...state.samples.filter(s => s !== null).map(sampleItem));
 }
+/** Um exemplo na tela; enquanto a resposta não chega, o lugar dele fica guardado. */
+function sampleItem(s) {
+  if (!s.card) return s.item = bones(1)[0];
+  return s.item = el('li', {}, tile(s.card, () => { pick('auto'); $('q').value = s.card.name; showCards(s.cards, { q: s.card.name, game: 'auto' }, true); }));
+}
+/** Só roda quando a tela inicial aparece. Cada exemplo entra assim que chega, sem esperar os outros. */
 async function loadSamples() {
   const ask = [{ text: '199/165', name: 'Charizard ex', game: 'pokemon' }, { text: '', name: 'Lightning Bolt', game: 'magic', loose: true }, { text: '', name: 'Blue-Eyes White Dragon', game: 'yugioh', loose: true }, { text: 'OP01-001', name: '', game: 'onepiece' }, { text: '', name: 'Elsa', game: 'lorcana', loose: true }];
-  $('samplegrid').replaceChildren(...bones(ask.length));
-  const got = await Promise.all(ask.map(a => post('lookup', a).catch(() => null)));
-  state.samples = got.flatMap(o => { const card = o?.cards.find(c => c.image && c.prices.length); return card ? [{ card, cards: o.cards }] : []; });
-  $('samples').hidden = !state.samples.length;
-  $('hand').replaceChildren(...state.samples.slice(0, 5).map(s => picture(s.card.image, false, s.card.imageAlt)));
-  if (canMove()) window.Motion.animate([...$('hand').children], { opacity: [0, 1] }, { duration: .3, delay: window.Motion.stagger(.05) });
-  if (route.view === 'home') paintHome();
+  state.samples = ask.map(() => ({}));
+  paintHome();
+  await Promise.all(ask.map(async (a, i) => {
+    const o = await post('lookup', a).catch(() => null), card = o?.cards.find(c => c.image && c.prices.length), s = state.samples[i];
+    if (!card) { state.samples[i] = null; return s.item.remove(); }
+    const old = s.item;
+    old.replaceWith(sampleItem(Object.assign(s, { card, cards: o.cards })));
+  }));
+  const ready = state.samples.filter(Boolean);
+  $('samples').hidden = !ready.length;
+  $('hand').replaceChildren(...ready.map(s => picture(s.card.image, false, s.card.imageAlt)));
+  if (canMove()) fadeIn([...$('hand').children], { opacity: [0, 1] }, 300, 50);
 }
 
 /* ---------- resultados ---------- */
@@ -335,9 +358,20 @@ const votes = makeVotes();
 
 // Dois leitores em paralelo (código e nome) quando o aparelho aguenta; senão, um só.
 const lanes = (navigator.hardwareConcurrency ?? 2) >= 4 && (navigator.deviceMemory ?? 4) >= 3 ? 2 : 1;
-const loadOcr = () => (ocr ??= Promise.all(Array.from({ length: lanes }, async () => ({
+const loadOcr = () => (ocr ??= Promise.all([script('/vendor/tesseract.min.js'), warmOcr()]).then(() => Promise.all(Array.from({ length: lanes }, async () => ({
   w: await Tesseract.createWorker('eng', 1, { workerPath: '/vendor/worker.min.js', corePath: '/vendor', langPath: '/vendor', workerBlobURL: false }), mode: null, last: Promise.resolve(),
-}))).catch(e => { ocr = null; throw e; }));
+})))).then(all => { store.set('leitor', 1); return all; }).catch(e => { ocr = null; throw e; }));
+/**
+ * Na primeira vez, baixa os dois arquivos grandes do leitor ao mesmo tempo (sozinho ele baixa um depois do outro).
+ * Ficam no cache do navegador, de onde o leitor pega. Se falhar, o leitor baixa do jeito dele.
+ */
+async function warmOcr() {
+  if (store.get('leitor', 0)) return; // o leitor já guardou a cópia dele no aparelho
+  const can = (...body) => { try { return WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, ...body])); } catch { return false; } };
+  // Os mesmos testes que o leitor faz para escolher a versão do motor.
+  const kind = can(15, 1, 13, 0, 65, 1, 253, 15, 65, 2, 253, 15, 253, 128, 2, 11) ? 'relaxedsimd-' : can(10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11) ? 'simd-' : '';
+  await Promise.all([`tesseract-core-${kind}lstm.wasm.js`, 'eng.traineddata.gz'].map(f => fetch('/vendor/' + f).then(r => r.arrayBuffer()).catch(() => {})));
+}
 
 /** Onde o vídeo aparece na tela: escala e quanto sobra de cada lado (ele cobre a área toda). */
 function placement() {
@@ -571,6 +605,7 @@ async function openCamera() {
   if (!cam.open) cam.showModal();
   if (!navigator.mediaDevices?.getUserMedia) return camError('A câmera precisa de um endereço seguro', 'Abra o site por https ou use “Enviar foto” na tela inicial.');
   status('Abrindo a câmera…');
+  loadOcr().catch(() => {}); // já vai preparando a leitura enquanto a pessoa libera a câmera
   let mine;
   try {
     mine = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
@@ -590,7 +625,6 @@ async function openCamera() {
   if (caps.zoom?.max >= 1.6 && caps.zoom.min <= 1.6) track.applyConstraints({ advanced: [{ zoom: 1.6 }] }).catch(() => {});
   $('torch').hidden = !caps.torch;
   track.onended = () => { cameraOff(); camError('A câmera parou', 'Feche esta janela e abra a câmera de novo.'); };
-  loadOcr().catch(() => {});
   follow(mine);
   while (stream === mine) { if (!document.hidden) await scan(); await sleep(locked ? 350 : 500); }
 }
@@ -601,6 +635,7 @@ async function readPhoto(file) {
   go({ view: 'results', run: null, photo: true }, route.view === 'results' && !found.has(route.run) ? 'replace' : 'push');
   $('q').value = '';
   loading('Lendo a foto…');
+  loadOcr().catch(() => {});
   const fail = (title, text) => { if (run === searchRun) message(title, text, photoButton('Enviar outra foto'), button('quiet', 'Buscar pelo nome', () => $('q').focus(), 'search')); };
   try {
     const bmp = await createImageBitmap(file), k = Math.min(1, 3000 / Math.max(bmp.width, bmp.height)), src = canvas(bmp.width * k, bmp.height * k);
@@ -730,7 +765,6 @@ const start = new URLSearchParams(location.search);
 if (start.get('q')) { const g = start.get('jogo') ?? 'auto'; pick(g in GAMES ? g : 'auto'); $('q').value = start.get('q').slice(0, 80); search($('q').value, state.game, 'replace'); }
 else if (Object.hasOwn(GAMES, start.get('jogo') ?? '')) browse(start.get('jogo'), Math.max(1, parseInt(start.get('pagina')) || 1), 'replace');
 else go({ view: start.has('lista') ? 'list' : 'home' }, 'replace');
-loadSamples();
 (async function loadRates(tries = 4) {
   const c = await post('config').catch(() => null);
   if (c?.rates) { state.rates = c.rates; state.ratesAt = c.ratesAt; paint(); } else if (tries) { await sleep(6000); loadRates(tries - 1); }

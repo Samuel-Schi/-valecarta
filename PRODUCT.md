@@ -3,7 +3,7 @@
 ## Platform
 web
 ## Stack
-Delegado: HTML, CSS e JavaScript com Motion e vanilla-tilt locais, sem etapa de build, publicado na Cloudflare com uma ponte pequena para as fontes.
+Delegado: HTML, CSS e JavaScript com vanilla-tilt local, sem etapa de build, publicado na Cloudflare com uma ponte pequena para as fontes.
 ## Users
 (Inferido) Quem coleciona, troca ou vende cartas e quer saber o preço com a carta na mão, no celular, em loja ou evento.
 ## Purpose

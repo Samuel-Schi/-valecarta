@@ -289,8 +289,10 @@ const BROWSE = {
   },
 };
 const browseCsv = game => async page => {
-  const job = fullIndex(game); // o total aparece quando a lista completa termina de baixar
-  if (job.cards) return { cards: slice(job.cards, page), total: job.cards.length };
+  // Navegar baixa só as coleções da página. A lista completa custa centenas de pedidos à ponte, então fica para a
+  // busca por nome; se ela já foi baixada nesta visita, dá para mostrar também o total.
+  const job = syncing.get(game);
+  if (job?.cards) return { cards: slice(job.cards, page), total: job.cards.length };
   const list = [];
   for (const g of await groupsOf(game)) {
     list.push(...await groupCards(game, g).catch(() => []));

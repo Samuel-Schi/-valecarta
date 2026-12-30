@@ -41,9 +41,9 @@ A leitura da foto é feita no próprio aparelho, de graça. O site não usa chav
 `npm test`
 
 ## Como funciona
-A busca leva a uma lista de cartas com foto e preço, com filtro por coleção e ordem por preço. Clicar em um jogo mostra todas as cartas dele, 30 por página. Todo valor aparece com duas casas decimais, e os calculados pelo câmbio trazem a marca "Convertido de" com o preço original.
+A busca leva a uma lista de cartas com foto e preço, com filtro por coleção e ordem por preço. Clicar em um jogo mostra todas as cartas dele, 30 por página; nos jogos do TCGCSV o total de páginas só aparece depois de uma busca por nome, que é quando a lista completa é baixada. Todo valor aparece com duas casas decimais, e os calculados pelo câmbio trazem a marca "Convertido de" com o preço original.
 
 A câmera lê sozinha, sem botão. Ela acha a carta em qualquer lugar da imagem (a moldura é só uma sugestão), corrige a inclinação, e segue dois caminhos ao mesmo tempo: lê o código no lugar em que cada jogo o imprime (`public/scan.js`) e lê o nome e compara a arte com a foto de cada versão (`public/match.js`). Só afirma o preço quando a arte confere, o nome confere ou o mesmo código sai em duas leituras; na dúvida, mostra as versões para a pessoa escolher.
 
 ## Bibliotecas
-Motion 15.0.3 (animações), vanilla-tilt 1.8.1 (carta em 3D) e Tesseract (leitura do texto). Ficam em `public/vendor`, com as licenças. As fontes Anybody (títulos e preços) e Onest (textos) são livres e ficam em `public/fonts`. As decisões visuais estão em `DESIGN.md`.
+vanilla-tilt 1.8.1 (carta em 3D) e Tesseract (leitura do texto). Ficam em `public/vendor`, com as licenças, e só são baixadas quando usadas. As fontes Anybody (títulos e preços) e Onest (textos) são livres e ficam em `public/fonts`. As decisões visuais estão em `DESIGN.md`.
